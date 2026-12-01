@@ -106,7 +106,11 @@ test:
 
 .PHONY: test-race
 test-race:
+ifneq ($(GITHUB_ACTIONS):$(RUNNER_ENVIRONMENT):$(wildcard $(HOME)/.config/container-stack/pause-host-tests),true:github-hosted:)
+	@printf '%s\n' 'SKIP: race instrumentation requires GitHub-hosted Actions' >&2; exit 77
+else
 	$(GO) test -race $(TEST_FLAGS) $(PKG)
+endif
 
 .PHONY: coverage sonar-scan
 coverage:
