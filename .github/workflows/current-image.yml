@@ -147,7 +147,24 @@ jobs:
                 printf 'Current release %s already targets %s, not %s.\n' "${release_tag}" "${target}" "${sha}" >&2
                 exit 1
               fi
-              printf 'Current builder image release %s already exists.\n' "${release_tag}"
+              # A previous attempt may have stopped after publication. Do not
+              # report success or overwrite assets until readback is complete.
+              existing="$(mktemp -d)"
+              gh release download "${release_tag}" --repo "${GITHUB_REPOSITORY}" --dir "$existing"
+              (
+                cd "$existing"
+                archive_sha="$(sha256sum builder.oci.tar | cut -d ' ' -f 1)"
+                printf '%s  builder.oci.tar\n' "$archive_sha" | cmp - builder.oci.tar.sha256
+                jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$sha" --arg tag "$image_tag" \
+                  --arg archive_sha "$archive_sha" --argjson size "$(stat -c %s builder.oci.tar)" \
+                  '.source.repository == $repo and .source.ref == $sha and .image.tag == $tag
+                  and .archive == {name:"builder.oci.tar", sha256:$archive_sha, bytes:$size}' \
+                  container-builder-shim-current-image.json >/dev/null
+                skopeo inspect --raw "oci-archive:$existing/builder.oci.tar" > root.json
+                test "sha256:$(sha256sum root.json | cut -d ' ' -f 1)" = \
+                  "$(jq -er .image.digest container-builder-shim-current-image.json)"
+              )
+              printf 'Verified existing builder release %s.\n' "${release_tag}"
             else
               publish=true
             fi
@@ -212,6 +229,12 @@ jobs:
           cache-from: type=gha,scope=container-builder-shim-linux-arm64
           cache-to: type=gha,mode=max,scope=container-builder-shim-linux-arm64
 
+      - name: Export the exact published image for offline consumers
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          IMAGE_TAG: ${{ needs.resolve-publish-context.outputs.image_tag }}
+        run: bash scripts/export-builder-archive.sh "$IMAGE_DIGEST" "$IMAGE_TAG" "$RUNNER_TEMP/builder-release"
+
       - name: Write the image release manifest
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -226,6 +249,7 @@ jobs:
           import os
           from pathlib import Path
 
+          output = Path(os.environ["RUNNER_TEMP"]) / "builder-release"
           manifest = {
               "schema": 1,
               "source": {
@@ -237,13 +261,18 @@ jobs:
                   "tag": os.environ["IMAGE_TAG"],
                   "digest": os.environ["IMAGE_DIGEST"],
               },
+              "archive": {
+                  "name": "builder.oci.tar",
+                  "bytes": (output / "builder.oci.tar").stat().st_size,
+                  "sha256": (output / "builder.oci.tar.sha256").read_text().split()[0],
+              },
           }
-          Path("container-builder-shim-current-image.json").write_text(
+          (output / "container-builder-shim-current-image.json").write_text(
               json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
           )
           PY
 
-      - name: Publish current image manifest
+      - name: Publish and read back the current image release
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -261,10 +290,18 @@ jobs:
             printf '%s\n' "Runtime releases must pin \`ghcr.io/${GITHUB_REPOSITORY_OWNER}/container-builder-shim/builder@${IMAGE_DIGEST}\`; the mutable tag \`${IMAGE_TAG}\` is discovery-only."
           } > "$notes"
 
+          cd "$RUNNER_TEMP/builder-release"
           gh release create "${RELEASE_TAG}" \
-            container-builder-shim-current-image.json \
+            container-builder-shim-current-image.json builder.oci.tar builder.oci.tar.sha256 \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${SOURCE_SHA}" \
             --title "${RELEASE_TITLE}" \
             --notes-file "$notes" \
             --prerelease
+          readback="$(mktemp -d)"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$readback"
+          for asset in container-builder-shim-current-image.json builder.oci.tar builder.oci.tar.sha256; do
+            cmp -- "$asset" "$readback/$asset"
+          done
+          (cd "$readback" && sha256sum --check builder.oci.tar.sha256)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha')" = "$SOURCE_SHA"

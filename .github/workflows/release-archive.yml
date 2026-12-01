@@ -1,0 +1,28 @@
+name: Builder release archive
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/current-image.yml
+      - .github/workflows/release-archive.yml
+      - scripts/export-builder-archive.sh
+
+permissions:
+  contents: read
+
+jobs:
+  readback:
+    if: github.repository == 'stephenlclarke/container-builder-shim'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Export and verify a released image without rebuilding
+        run: |
+          bash scripts/export-builder-archive.sh \
+            sha256:2884c9edde0bf286d7d485b0ba8f50b3eef3bc520fa02982d040b921f0c4db97 \
+            current-46700322467-06f0e577169d "$RUNNER_TEMP/archive"
+          cd "$RUNNER_TEMP/archive"
+          sha256sum --check builder.oci.tar.sha256
