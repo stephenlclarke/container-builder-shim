@@ -31,8 +31,7 @@ concurrency:
 jobs:
   documentation:
     name: Build DocC Documentation
-    # Static DocC generation does not need Apple silicon.
-    runs-on: macos-26-intel
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout container-builder-shim
@@ -41,9 +40,18 @@ jobs:
       - name: Generate static DocC site
         run: make docs
 
+      - name: Verify the published guide and articles
+        run: |
+          set -euo pipefail
+          for page in containerbuildershimdocs containerbuildershimdocs/builderarchitecture containerbuildershimdocs/gopackages; do
+            test -s "_site/documentation/$page/index.html"
+            jq -e '.metadata.title | type == "string" and length > 0' "_site/data/documentation/$page.json" >/dev/null
+          done
+
       - name: Upload DocC artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: container-builder-shim-docc
           path: _site
           retention-days: 7
+          if-no-files-found: error
