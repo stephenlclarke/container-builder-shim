@@ -52,7 +52,7 @@ type FS struct {
 	_checksum      string
 }
 
-func NewFS(ctx context.Context, proxy *FSSyncProxy, root string, fsPath string) *FS {
+func NewFS(ctx context.Context, proxy *FSSyncProxy, root, fsPath string) *FS {
 	return &FS{
 		ctx:    ctx,
 		proxy:  proxy,
