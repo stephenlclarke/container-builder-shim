@@ -39,3 +39,5 @@ jobs:
       - name: Test
         run: |
           make test
+      - name: Test with race instrumentation
+        run: make test-race
