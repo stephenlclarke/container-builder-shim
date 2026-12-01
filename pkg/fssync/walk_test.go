@@ -206,6 +206,19 @@ func TestUnmarshalWalkMetadata_InvalidEncodedFlag(t *testing.T) {
 	}
 }
 
+func TestUnmarshalWalkMetadata_InvalidEncodedStringFields(t *testing.T) {
+	for _, key := range []string{"include-patterns", "followpaths", "dir-name"} {
+		t.Run(key, func(t *testing.T) {
+			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
+				key, "%zz", key+"-encoded", "1",
+			))
+			if _, err := unmarshalWalkMetadata(ctx); err == nil {
+				t.Fatal("expected invalid encoded metadata to fail")
+			}
+		})
+	}
+}
+
 func TestWalk_UnsupportedMode(t *testing.T) {
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("mode", "json"))
 	fs := NewFS(ctx, &FSSyncProxy{}, "/", t.TempDir()) // proxy never used
