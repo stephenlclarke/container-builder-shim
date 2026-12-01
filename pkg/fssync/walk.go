@@ -45,8 +45,9 @@ is applied by the fsutil filter that DiffCopy wraps around this FS.
 Only TAR mode is supported. The JSON mode wire format is defined in
 RawFileInfo below but is not exercised by the current shim.
 
-If BuildKit does not supply followpaths, the shim falls back to addedGlobs —
-source paths pre-computed from the Dockerfile AST (see pkg/build/buildopts.go).
+BuildKit omits followpaths when a build step needs the whole context (for
+example COPY . . or a RUN --mount=type=tmpfs). An empty value therefore means
+"everything", and the shim requests "." from the host in that case.
 
 Request Format:
 
@@ -103,10 +104,7 @@ func (f *FS) Walk(ctx context.Context, target string, fn fs.WalkDirFunc) error {
 	})
 	f.proxy.RegisterDemux(id, demux)
 
-	followPaths := walkMeta.FollowPaths
-	if followPaths == "" {
-		followPaths = strings.Join(f.proxy.addedGlobs, ",")
-	}
+	followPaths := effectiveFollowPaths(walkMeta.FollowPaths)
 	syntheticFollowPaths := requestedSyntheticDockerfilePaths(followPaths)
 	dirName := walkMeta.DirName
 	if len(syntheticFollowPaths) > 0 {
@@ -249,6 +247,18 @@ func requestedSyntheticDockerfilePaths(followPaths string) map[string]struct{} {
 	return paths
 }
 
+// effectiveFollowPaths returns the followpaths value to send to the host.
+//
+// BuildKit sends no followpaths when a build step needs the whole context, so
+// an empty value means "everything". The host reads an empty list as "nothing",
+// so request the whole context explicitly.
+func effectiveFollowPaths(fromBuildKit string) string {
+	if fromBuildKit == "" {
+		return "."
+	}
+	return fromBuildKit
+}
+
 // RawFileInfo is the wire‑format for Walk (json mode).
 type RawFileInfo struct {
 	Name    string `json:"name"`
@@ -307,14 +317,9 @@ func unmarshalWalkMetadata(ctx context.Context) (*WalkMetadata, error) {
 // match nothing.
 func metadataValue(m metadata.MD, key string) (string, error) {
 	values, err := metadataValues(m, key)
-	if err != nil {
-		return "", err
-	}
-	return strings.Join(values, ","), nil
+	return strings.Join(values, ","), err
 }
 
-// metadataValues preserves individual patterns, including literal commas, for
-// the fsutil filter while applying BuildKit's encoded-metadata convention.
 func metadataValues(m metadata.MD, key string) ([]string, error) {
 	values := m[key]
 	encoded := false

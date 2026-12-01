@@ -141,7 +141,7 @@ func TestUnmarshalWalkMetadata_InvalidMode(t *testing.T) {
 
 // BuildKit query-escapes all values of a key once any of them is non-ASCII.
 func TestUnmarshalWalkMetadata_DecodesEncodedValues(t *testing.T) {
-	excludes := []string{"ignored/*", "report-日本語.txt", "literal,comma.txt"}
+	excludes := []string{"ignored/*", "report-日本語.txt", "report,français.txt"}
 	md := metadata.MD{"exclude-patterns-encoded": {"1"}}
 	for _, e := range excludes {
 		md["exclude-patterns"] = append(md["exclude-patterns"], url.QueryEscape(e))
@@ -153,7 +153,7 @@ func TestUnmarshalWalkMetadata_DecodesEncodedValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if want := "ignored/*,report-日本語.txt,literal,comma.txt"; strings.Join(got.ExcludedPatterns, ",") != want {
+	if want := "ignored/*,report-日本語.txt,report,français.txt"; len(got.ExcludedPatterns) != len(excludes) || strings.Join(got.ExcludedPatterns, ",") != want {
 		t.Errorf("ExcludedPatterns = %q, want %q", got.ExcludedPatterns, want)
 	}
 	if want := "café,src"; got.FollowPaths != want {
@@ -164,7 +164,7 @@ func TestUnmarshalWalkMetadata_DecodesEncodedValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("patternmatcher.New: %v", err)
 	}
-	for _, path := range []string{"ignored/file.txt", "report-日本語.txt", "literal,comma.txt"} {
+	for _, path := range []string{"ignored/file.txt", "report-日本語.txt", "report,français.txt"} {
 		excluded, err := matcher.MatchesOrParentMatches(path)
 		if err != nil {
 			t.Fatalf("MatchesOrParentMatches(%q): %v", path, err)
@@ -318,4 +318,27 @@ func containsPath(paths []string, path string) bool {
 		}
 	}
 	return false
+}
+
+// BuildKit sends no followpaths when a step needs the whole context (for
+// example RUN --mount=type=tmpfs or COPY . .). The host reads an empty list as
+// "nothing", so the shim must ask for everything explicitly.
+func TestEffectiveFollowPaths(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty requests the whole context", "", "."},
+		{"single path is kept", "Gemfile", "Gemfile"},
+		{"list is kept as is", "docker/builder-image/Dockerfile,Gemfile,.node-version", "docker/builder-image/Dockerfile,Gemfile,.node-version"},
+		{"explicit whole context is kept", ".", "."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := effectiveFollowPaths(tt.in); got != tt.want {
+				t.Errorf("effectiveFollowPaths(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
 }

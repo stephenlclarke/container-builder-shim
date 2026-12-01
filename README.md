@@ -106,6 +106,9 @@ with BuildKit while leaving attestation generation to BuildKit itself.
 
 ## Development
 
+The race-instrumented test target runs only on GitHub-hosted Actions.
+Use the ordinary test target for local builds.
+
 Use `make test`, `make vet`, `make lint`, and `make coverage` before publishing changes. Run `make sonar-scan` after coverage when a SonarQube token is available; the scan records the exact commit as the project version and waits for the previous-version quality gate. `make lint` runs a pinned `golangci-lint` through `go run` so the result does not depend on a stale local binary; set `GOLANGCI_LINT=/path/to/golangci-lint` only when you intentionally want to use a known-good installed version.
 
 The builder image runs as root because the shim owns the BuildKit daemon, its Unix socket, and state under `/var/lib/container-builder-shim`. Do not switch the final image to a non-root user without moving those responsibilities and validating a live build.

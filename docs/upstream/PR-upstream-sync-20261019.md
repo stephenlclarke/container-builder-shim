@@ -1,8 +1,8 @@
-# fix(sync): incorporate upstream BuildKit metadata decoding
+# test(fssync): cover invalid encoded BuildKit metadata
 
 ## Problem and behavior
 
-Merge the current Apple builder-shim source while adapting metadata decoding to the fork's array-valued fsutil exclusions. Unicode patterns decode correctly; comma-containing filenames remain one pattern; malformed metadata fails explicitly. Synthetic Dockerfile isolation and host boundary handling remain unchanged.
+The fork already includes Apple's fix for URL-encoded metadata. This PR adds coverage for malformed escapes in `include-patterns`, `followpaths` and `dir-name`. The README explains how the shim preserves individual exclusion patterns. The Go implementation, dependencies and whole-context fallback are unchanged.
 
 ## Validation
 
@@ -10,4 +10,4 @@ Run the complete Go test suite with coverage, Go vet, Linux production cross-com
 
 ## Compatibility and risks
 
-This is a source synchronization, not a new builder image release or qualification of upper-layer consumers. A newly published image still requires the normal release gates. Related: [issue](ISSUE-upstream-sync-20261019.md) and [Apple PR 103](https://github.com/apple/container-builder-shim/pull/103).
+This change does not qualify a new image or update a consumer pin. A newly published image still requires the normal release gates. Related: [issue](ISSUE-upstream-sync-20261019.md) and [Apple PR 103](https://github.com/apple/container-builder-shim/pull/103).
