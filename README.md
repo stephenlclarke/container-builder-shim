@@ -36,6 +36,13 @@ Publish new shim work as a tagged builder image, resolve the pushed image
 digest, and update `container` to consume the digest-pinned image reference. Go
 binaries and images in this stack are release-quality artifacts.
 
+New current-image releases also attach `builder.oci.tar` for offline use, its
+SHA-256 sidecar, and `container-builder-shim-current-image.json`. The archive
+comes from the published registry digest, not a second build. Pin both the
+archive checksum and the image digest: the checksum identifies the downloaded
+file, while the digest identifies the OCI image index inside it. Earlier
+manifest-only releases are not modified.
+
 ## What It Does
 
 - **Protocol Translation:**
