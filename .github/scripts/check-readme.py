@@ -23,7 +23,7 @@ def main() -> None:
         raise SystemExit("Start with the title, floated icon, badge row and short description.")
 
     badges = header["badges"]
-    if not re.match(r'  <img align="left" hspace="20" [^\n]+', badges):
+    if not badges.startswith('  <img align="left" hspace="20" '):
         raise SystemExit("Put the project icon at the start of the header.")
     if "alt=\"Platform:" not in badges or "-lightgrey" not in badges or "/badge.svg" not in badges:
         raise SystemExit("Include the platform and workflow badges in the header.")
