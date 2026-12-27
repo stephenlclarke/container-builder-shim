@@ -132,7 +132,9 @@ jobs:
     uses: ./.github/workflows/common.yml
   image:
     # Current builds and publishes the commit-specific image once on main.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-24.04
     needs: [build]
     permissions:
