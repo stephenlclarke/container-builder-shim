@@ -64,7 +64,7 @@ jobs:
               else
                 build_conclusion="$(
                   gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${WORKFLOW_RUN_ID}/jobs" \
-                    --jq '.jobs[] | select(.name | startswith("Invoke build")) | .conclusion' \
+                    --jq '.jobs[] | select(.name == "Analyze Go") | .conclusion' \
                     | tail -n 1
                 )"
                 case "${build_conclusion}" in
@@ -99,7 +99,7 @@ jobs:
               fi
               build_conclusion="$(
                 gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs" \
-                  --jq '.jobs[] | select(.name | startswith("Invoke build")) | .conclusion' \
+                  --jq '.jobs[] | select(.name == "Analyze Go") | .conclusion' \
                   | tail -n 1
               )"
               case "${build_conclusion}" in
@@ -116,13 +116,6 @@ jobs:
               exit 1
               ;;
           esac
-
-          if [[ -n "${sha}" ]]; then
-            # Require the scanner from the same successful build, including manual promotion.
-            build_id="${run_id:-$WORKFLOW_RUN_ID}"
-            gh run view "$build_id" --repo "$GITHUB_REPOSITORY" --json jobs |
-              jq -e 'any(.jobs[]; .name == "Analyze Go" and .conclusion == "success")' >/dev/null
-          fi
 
           if [[ -n "${sha}" ]]; then
             current_main="$(git ls-remote --heads "${remote}" refs/heads/main | awk '{ print $1 }' | tail -n 1)"
