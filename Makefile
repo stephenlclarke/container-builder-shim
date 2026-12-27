@@ -114,7 +114,7 @@ endif
 
 .PHONY: coverage sonar-scan
 coverage:
-	$(GO) test -coverprofile=coverage.out $(PKG)
+	$(GO) test $(TEST_FLAGS) -coverprofile=coverage.out $(PKG)
 	$(GO) tool cover -func=coverage.out
 
 sonar-scan:

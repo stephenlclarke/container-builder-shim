@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows:
       - Container Builder Shim - PR/merge build
+    branches: [main]
     types:
       - completed
   workflow_dispatch:
@@ -67,9 +68,10 @@ jobs:
                     | tail -n 1
                 )"
                 case "${build_conclusion}" in
-                  success|skipped)
+                  success)
                     sha="${WORKFLOW_RUN_HEAD_SHA}"
                     ;;
+                  skipped) echo "No image inputs changed." ;;
                   *)
                     printf 'Skipping current builder image: build concluded %s.\n' "${build_conclusion:-missing}"
                     ;;
@@ -101,7 +103,7 @@ jobs:
                   | tail -n 1
               )"
               case "${build_conclusion}" in
-                success|skipped)
+                success)
                   ;;
                 *)
                   printf 'Main build %s for %s concluded %s.\n' "${run_id}" "${sha}" "${build_conclusion:-missing}" >&2
@@ -116,16 +118,10 @@ jobs:
           esac
 
           if [[ -n "${sha}" ]]; then
-            sonar_run_id="$(
-              gh run list --repo "${GITHUB_REPOSITORY}" --workflow sonar.yml --commit "${sha}" --event push --limit 10 \
-                --json databaseId --jq '.[0].databaseId // empty'
-            )"
-            if [[ -z "${sonar_run_id}" ]]; then
-              printf 'No SonarQube main analysis exists for %s.\n' "${sha}" >&2
-              exit 1
-            fi
-            printf 'Waiting for SonarQube run %s at %s.\n' "${sonar_run_id}" "${sha}"
-            gh run watch "${sonar_run_id}" --repo "${GITHUB_REPOSITORY}" --exit-status
+            # Require the scanner from the same successful build, including manual promotion.
+            build_id="${run_id:-$WORKFLOW_RUN_ID}"
+            gh run view "$build_id" --repo "$GITHUB_REPOSITORY" --json jobs |
+              jq -e 'any(.jobs[]; .name == "Analyze Go" and .conclusion == "success")' >/dev/null
           fi
 
           if [[ -n "${sha}" ]]; then
