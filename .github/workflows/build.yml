@@ -13,6 +13,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  previous:
+    name: Verify matching PR checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'stephenlclarke/container-builder-shim'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      test: ${{ steps.previous.outputs.test }}
+    steps:
+      - name: Verify successful jobs against the merged tree
+        id: previous
+        uses: stephenlclarke/container-compose/.github/actions/verified-checks@d9cd078262929c86e5d518ff63eb09d54474e62f
+        with:
+          spec: |
+            {
+              "repo": "container-builder-shim",
+              "workflow": "build.yml",
+              "prefix": "sonar-coverage-",
+              "checks": {
+                "test": {
+                  "job": "Invoke build / build",
+                  "steps": [
+                    "Verify Go toolchain",
+                    "Build",
+                    "Test with coverage",
+                    "Upload coverage evidence",
+                    "Test with race instrumentation"
+                  ],
+                  "labels": [
+                    "ubuntu-24.04"
+                  ]
+                }
+              },
+              "files": [
+                "coverage.out"
+              ]
+            }
+      - name: Retain verified coverage for this run
+        if: steps.previous.outputs.test == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sonar-coverage-${{ github.sha }}
+          path: ${{ runner.temp }}/verified-reports/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   changes:
     name: Detect Relevant Changes
     runs-on: ubuntu-24.04
@@ -74,12 +123,18 @@ jobs:
 
   build:
     name: Invoke build
-    needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    needs: [changes, previous]
+    if: >-
+      !cancelled() && (needs.previous.result == 'success' || needs.previous.result == 'skipped') && needs.previous.outputs.test != 'true' &&
+      needs.changes.result == 'success' && needs.changes.outputs.heavy == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/common.yml
   image:
+    # Current builds and publishes the commit-specific image once on main.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-24.04
     needs: [build]
     permissions:
@@ -112,3 +167,102 @@ jobs:
         with:
           name: container-builder-shim
           path: container-builder-shim.tar
+
+  analyze:
+    name: Analyze Go
+    if: >-
+      !cancelled() && needs.changes.outputs.heavy == 'true' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.previous.result == 'success' && needs.previous.outputs.test == 'true')) &&
+      (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')))
+    needs: [changes, previous, build]
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the tested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download coverage from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sonar-coverage-${{ github.sha }}
+      - name: Verify the tested revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -s coverage.out
+
+      - name: Validate SonarQube project policy
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          set -euo pipefail
+          settings="$(
+            curl --fail --silent --show-error \
+              --user "${SONAR_TOKEN}:" \
+              'https://sonarcloud.io/api/settings/values?component=stephenlclarke_container-builder-shim&keys=sonar.leak.period,sonar.leak.period.type'
+          )"
+          jq -e '
+            ([.settings[] | select(.key == "sonar.leak.period") | .value] == ["previous_version"])
+            and
+            ([.settings[] | select(.key == "sonar.leak.period.type") | .value] == ["previous_version"])
+          ' <<< "${settings}" >/dev/null
+
+      - name: Analyze pull request with SonarQube Cloud
+        if: github.event_name == 'pull_request'
+        uses: SonarSource/sonarqube-scan-action@22918119ff8e1ca75a623e15c8296b6ea4fbe28f # v8.2.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectVersion=${{ github.sha }}
+            -Dsonar.pullrequest.key=${{ github.event.pull_request.number }}
+            -Dsonar.pullrequest.branch=${{ github.head_ref }}
+            -Dsonar.pullrequest.base=${{ github.base_ref }}
+            -Dsonar.qualitygate.wait=true
+
+      - name: Analyze branch with SonarQube Cloud
+        if: github.event_name != 'pull_request'
+        uses: SonarSource/sonarqube-scan-action@22918119ff8e1ca75a623e15c8296b6ea4fbe28f # v8.2.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectVersion=${{ github.sha }}
+            -Dsonar.branch.name=${{ github.ref_name }}
+            -Dsonar.qualitygate.wait=true
+
+      - name: Require a clean SonarQube analysis
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          set -euo pipefail
+          context=()
+          period=()
+          if [[ "${GITHUB_EVENT_NAME}" == 'pull_request' ]]; then
+            context+=(--data-urlencode 'pullRequest=${{ github.event.pull_request.number }}')
+            period+=(--data-urlencode 'inNewCodePeriod=true')
+          else
+            context+=(--data-urlencode "branch=${GITHUB_REF_NAME}")
+          fi
+          issues="$(
+            curl --fail --silent --show-error --user "${SONAR_TOKEN}:" --get \
+              --data-urlencode 'componentKeys=stephenlclarke_container-builder-shim' \
+              --data-urlencode 'resolved=false' \
+              --data-urlencode 'ps=100' \
+              "${period[@]}" \
+              "${context[@]}" \
+              https://sonarcloud.io/api/issues/search
+          )"
+          hotspots="$(
+            curl --fail --silent --show-error --user "${SONAR_TOKEN}:" --get \
+              --data-urlencode 'projectKey=stephenlclarke_container-builder-shim' \
+              --data-urlencode 'ps=100' \
+              "${period[@]}" \
+              "${context[@]}" \
+              https://sonarcloud.io/api/hotspots/search
+          )"
+          jq -e '.total == 0' <<< "${issues}" >/dev/null
+          jq -e '.paging.total == 0' <<< "${hotspots}" >/dev/null

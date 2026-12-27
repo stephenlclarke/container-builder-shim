@@ -36,8 +36,14 @@ jobs:
       - name: Build
         run: |
           make build
-      - name: Test
-        run: |
-          make test
+      - name: Test with coverage
+        run: make coverage
+      - name: Upload coverage evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sonar-coverage-${{ github.sha }}
+          path: coverage.out
+          overwrite: true
+          if-no-files-found: error
       - name: Test with race instrumentation
         run: make test-race
